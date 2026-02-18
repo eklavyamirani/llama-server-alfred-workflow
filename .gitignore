@@ -1,0 +1,18 @@
+# Saved conversations (contain personal data)
+conversations/*.json
+conversations/*.md
+
+# Runtime state (PID files, logs, API keys, chat history)
+*.pid
+*.log
+
+# macOS
+.DS_Store
+
+# Editor
+*.swp
+*.swo
+*~
+
+# Test artifacts
+.test-*

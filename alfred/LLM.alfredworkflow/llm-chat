@@ -1,0 +1,291 @@
+#!/usr/bin/osascript -l JavaScript
+
+// LLM Chat — Alfred Text View script
+// Adapted from alfredapp/openai-workflow for local llama-server
+
+// ── Helpers ─────────────────────────────────────────────────────────
+function envVar(varName) {
+  const val = $.NSProcessInfo.processInfo.environment.objectForKey(varName)
+  return val ? val.js : ""
+}
+
+function fileExists(path) {
+  return $.NSFileManager.defaultManager.fileExistsAtPath(path)
+}
+
+function fileModified(path) {
+  return $.NSFileManager.defaultManager
+    .attributesOfItemAtPathError(path, undefined)
+    .js["NSFileModificationDate"].js
+    .getTime()
+}
+
+function deleteFile(path) {
+  return $.NSFileManager.defaultManager.removeItemAtPathError(path, undefined)
+}
+
+function writeFile(path, text) {
+  $(text).writeToFileAtomicallyEncodingError(path, true, $.NSUTF8StringEncoding, undefined)
+  // Set file permissions to 600 (owner read/write only)
+  $.NSFileManager.defaultManager.setAttributesOfItemAtPathError(
+    $({ "NSFilePosixPermissions": 0o600 }), path, undefined)
+}
+
+function readFileText(path) {
+  return $.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, undefined).js
+}
+
+function readChat(path) {
+  if (!fileExists(path)) return []
+  const chatString = readFileText(path)
+  try { return JSON.parse(chatString) } catch { return [] }
+}
+
+function appendChat(path, message) {
+  const ongoingChat = readChat(path).concat(message)
+  writeFile(path, JSON.stringify(ongoingChat))
+}
+
+function markdownChat(messages, ignoreLastInterrupted) {
+  if (ignoreLastInterrupted === undefined) ignoreLastInterrupted = true
+  return messages.reduce(function(accumulator, current, index, allMessages) {
+    if (current.role === "assistant")
+      return accumulator + current.content + "\n\n"
+
+    if (current.role === "user") {
+      const userMessage = "# \u2299 You\n\n" + current.content + "\n\n# \u229A Assistant"
+      const userTwice = allMessages[index + 1] && allMessages[index + 1].role === "user"
+      const lastMessage = index === allMessages.length - 1
+
+      return (userTwice || (lastMessage && !ignoreLastInterrupted)) ?
+        accumulator + userMessage + "\n\n[Answer Interrupted]\n\n" :
+        accumulator + userMessage + "\n\n"
+    }
+
+    return accumulator
+  }, "")
+}
+
+// ── Configuration ───────────────────────────────────────────────────
+function loadConfig() {
+  const workflowDir = envVar("alfred_workflow_data")
+  const configPath = envVar("llm_workflow_dir") || ($.NSHomeDirectory().js + "/repositories/llm-workflow")
+
+  // Read API key
+  const stateDir = $.NSHomeDirectory().js + "/.local/state/llm-workflow"
+  const apiKeyPath = stateDir + "/api.key"
+  const apiKey = fileExists(apiKeyPath) ? readFileText(apiKeyPath).replace(/\n/g, "") : ""
+
+  const host = envVar("llm_server_host") || "127.0.0.1"
+  const port = envVar("llm_server_port") || "8787"
+
+  // Read system prompt
+  const systemPromptPath = configPath + "/system-prompt.md"
+  const systemPrompt = fileExists(systemPromptPath) ? readFileText(systemPromptPath).replace(/\n$/, "") : ""
+
+  return {
+    apiEndpoint: "http://" + host + ":" + port + "/v1/chat/completions",
+    healthEndpoint: "http://" + host + ":" + port + "/health",
+    apiKey: apiKey,
+    systemPrompt: systemPrompt,
+    chatFile: workflowDir + "/chat.json",
+    streamFile: envVar("alfred_workflow_cache") + "/stream.txt",
+    pidStreamFile: envVar("alfred_workflow_cache") + "/pid.txt",
+    maxContext: parseInt(envVar("max_context") || "20"),
+    timeoutSeconds: parseInt(envVar("timeout_seconds") || "60")
+  }
+}
+
+// ── Streaming ───────────────────────────────────────────────────────
+function startStream(config, contextChat) {
+  // Create empty stream file
+  $.NSFileManager.defaultManager.createFileAtPathContentsAttributes(config.streamFile, undefined, undefined)
+
+  const messages = config.systemPrompt ?
+    [{ role: "system", content: config.systemPrompt }].concat(contextChat) :
+    contextChat
+
+  const task = $.NSTask.alloc.init
+
+  task.executableURL = $.NSURL.fileURLWithPath("/usr/bin/curl")
+  task.arguments = [
+    config.apiEndpoint,
+    "--speed-limit", "0",
+    "--speed-time", config.timeoutSeconds.toString(),
+    "--silent", "--no-buffer",
+    "--header", "Content-Type: application/json",
+    "--header", "Authorization: Bearer " + config.apiKey,
+    "--data", JSON.stringify({ messages: messages, stream: true }),
+    "--output", config.streamFile
+  ]
+
+  task.standardOutput = $.NSPipe.pipe
+  task.launchAndReturnError(false)
+  writeFile(config.pidStreamFile, task.processIdentifier.toString())
+}
+
+function readStream(config) {
+  const streamMarker = envVar("stream_marker") === "1"
+  const streamString = readFileText(config.streamFile)
+
+  // When starting a stream, add a marker for future replacements
+  if (streamMarker) return JSON.stringify({
+    rerun: 0.1,
+    variables: { streaming_now: "1" },
+    response: "\u2026",
+    behaviour: { response: "append" }
+  })
+
+  // If response looks like JSON object, probably an error
+  if (streamString.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(streamString)
+      const errorMessage = parsed.error && parsed.error.message
+      if (errorMessage) {
+        deleteFile(config.streamFile)
+        deleteFile(config.pidStreamFile)
+        return JSON.stringify({
+          response: "**Error:** " + errorMessage,
+          behaviour: { response: "replacelast" }
+        })
+      }
+    } catch(e) { /* not an error JSON, continue */ }
+  }
+
+  // Parse SSE stream
+  const chunks = streamString
+    .split("\n")
+    .filter(function(item) { return item.length > 0 })
+    .map(function(item) { return item.replace(/^data: /, "") })
+    .flatMap(function(item) { try { return [JSON.parse(item)] } catch { return [] } })
+
+  // Separate reasoning and content
+  var reasoningText = ""
+  var contentText = ""
+  chunks.forEach(function(item) {
+    var choices = item.choices || [{}]
+    var delta = choices[0].delta || {}
+    if (delta.reasoning_content) reasoningText += delta.reasoning_content
+    if (delta.content) contentText += delta.content
+  })
+
+  // Show content if available, otherwise show reasoning as progress
+  const responseText = contentText || reasoningText
+
+  const lastChunk = chunks.length > 0 ? chunks[chunks.length - 1] : null
+  const finishReason = lastChunk ? (lastChunk.choices || [{}])[0].finish_reason : null
+
+  // Still streaming
+  if (!finishReason) {
+    const stalled = new Date().getTime() - fileModified(config.streamFile) > config.timeoutSeconds * 1000
+
+    if (stalled) {
+      if (responseText.length > 0) appendChat(config.chatFile, { role: "assistant", content: responseText })
+      deleteFile(config.streamFile)
+      deleteFile(config.pidStreamFile)
+      return JSON.stringify({
+        response: responseText + " [Connection Stalled]",
+        footer: "Retry your question or check if the server is running",
+        behaviour: { response: "replacelast", scroll: "end" }
+      })
+    }
+
+    if (streamString.length === 0) return JSON.stringify({
+      rerun: 0.1,
+      variables: { streaming_now: "1" }
+    })
+
+    return JSON.stringify({
+      rerun: 0.1,
+      variables: { streaming_now: "1" },
+      response: responseText,
+      behaviour: { response: "replacelast", scroll: "end" }
+    })
+  }
+
+  // Generation complete
+  appendChat(config.chatFile, { role: "assistant", content: responseText })
+  deleteFile(config.streamFile)
+  deleteFile(config.pidStreamFile)
+
+  const footerText = (function() {
+    switch (finishReason) {
+      case "length": return "Maximum number of tokens reached"
+      case "content_filter": return "Content was filtered"
+      default: return undefined
+    }
+  })()
+
+  return JSON.stringify({
+    response: responseText,
+    footer: footerText,
+    behaviour: { response: "replacelast", scroll: "end" }
+  })
+}
+
+// ── Main ────────────────────────────────────────────────────────────
+function run(argv) {
+  const typedQuery = argv[0] || ""
+  const config = loadConfig()
+  const streamingNow = envVar("streaming_now") === "1"
+
+  // Ensure data directories exist
+  const fm = $.NSFileManager.defaultManager
+  fm.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(
+    envVar("alfred_workflow_data"), true, undefined, undefined)
+  fm.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(
+    envVar("alfred_workflow_cache"), true, undefined, undefined)
+
+  // If reading from an active stream, continue the polling loop
+  if (streamingNow) return readStream(config)
+
+  // Load previous conversation
+  const previousChat = readChat(config.chatFile)
+
+  // If stream file exists but streaming_now is unset, window was closed mid-stream — resume
+  if (fileExists(config.streamFile)) return JSON.stringify({
+    rerun: 0.1,
+    variables: { streaming_now: "1", stream_marker: "1" },
+    response: markdownChat(previousChat, true),
+    behaviour: { scroll: "end" }
+  })
+
+  // Handle commands
+  if (typedQuery === "/clear") {
+    writeFile(config.chatFile, "[]")
+    return JSON.stringify({
+      response: "*Conversation cleared.*",
+      behaviour: { response: "replacelast" }
+    })
+  }
+
+  if (typedQuery.startsWith("/save")) {
+    const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)
+    const savePath = $.NSHomeDirectory().js + "/repositories/llm-workflow/conversations/chat-" + timestamp + ".md"
+    writeFile(savePath, markdownChat(previousChat, false))
+    return JSON.stringify({
+      response: "*Conversation saved to:* " + savePath,
+      behaviour: { response: "replacelast" }
+    })
+  }
+
+  // If query is empty, show previous conversation
+  if (typedQuery.length === 0) return JSON.stringify({
+    response: markdownChat(previousChat, false),
+    behaviour: { scroll: "end" }
+  })
+
+  // New question — append to chat, start streaming
+  const appendQuery = { role: "user", content: typedQuery }
+  const ongoingChat = previousChat.concat(appendQuery)
+  const contextChat = ongoingChat.slice(-config.maxContext)
+
+  startStream(config, contextChat)
+  appendChat(config.chatFile, appendQuery)
+
+  return JSON.stringify({
+    rerun: 0.1,
+    variables: { streaming_now: "1", stream_marker: "1" },
+    response: markdownChat(ongoingChat)
+  })
+}

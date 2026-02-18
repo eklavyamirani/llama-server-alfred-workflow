@@ -1,0 +1,283 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ── Security: refuse to run as root ──────────────────────────────────
+if [[ "$(id -u)" -eq 0 ]]; then
+  echo "Error: refusing to run as root." >&2
+  exit 1
+fi
+
+# ── Resolve paths ────────────────────────────────────────────────────
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SERVER_SCRIPT="${SCRIPT_DIR}/llm_server.sh"
+CONFIG_FILE="${SCRIPT_DIR}/config.yaml"
+
+# ── Load connection info from server script ──────────────────────────
+eval "$("${SERVER_SCRIPT}" env 2>/dev/null)"
+
+SYSTEM_PROMPT_FILE="${SCRIPT_DIR}/$(grep '^system_prompt_file:' "${CONFIG_FILE}" | sed 's/^[^:]*:[[:space:]]*//')"
+CONVERSATIONS_DIR="${SCRIPT_DIR}/$(grep '^conversations_dir:' "${CONFIG_FILE}" | sed 's/^[^:]*:[[:space:]]*//')"
+STATE_DIR="$(grep '^state_dir:' "${CONFIG_FILE}" | sed 's/^[^:]*:[[:space:]]*//' | sed "s|~|${HOME}|")"
+CHAT_FILE="${STATE_DIR}/cli-chat.json"
+API_URL="http://${LLM_SERVER_HOST}:${LLM_SERVER_PORT}"
+
+mkdir -p "${CONVERSATIONS_DIR}" "${STATE_DIR}"
+
+# ── Chat history helpers ─────────────────────────────────────────────
+init_chat() {
+  echo "[]" > "${CHAT_FILE}"
+}
+
+ensure_chat() {
+  [[ -f "${CHAT_FILE}" ]] || init_chat
+}
+
+append_message() {
+  local role="$1" content="$2"
+  ensure_chat
+  local tmp="${CHAT_FILE}.tmp"
+  # Use python3 (available on macOS) for safe JSON manipulation
+  python3 -c "
+import json, sys
+with open('${CHAT_FILE}') as f:
+    chat = json.load(f)
+chat.append({'role': sys.argv[1], 'content': sys.argv[2]})
+with open('${tmp}', 'w') as f:
+    json.dump(chat, f)
+" "${role}" "${content}"
+  mv "${tmp}" "${CHAT_FILE}"
+}
+
+build_messages_json() {
+  local system_prompt=""
+  [[ -f "${SYSTEM_PROMPT_FILE}" ]] && system_prompt="$(cat "${SYSTEM_PROMPT_FILE}")"
+
+  ensure_chat
+  python3 -c "
+import json
+system_prompt = open('${SYSTEM_PROMPT_FILE}').read().strip() if True else ''
+with open('${CHAT_FILE}') as f:
+    chat = json.load(f)
+messages = []
+if system_prompt:
+    messages.append({'role': 'system', 'content': system_prompt})
+messages.extend(chat)
+print(json.dumps(messages))
+"
+}
+
+# ── Server management helpers ────────────────────────────────────────
+ensure_server() {
+  "${SERVER_SCRIPT}" ensure >/dev/null 2>&1
+  if ! "${SERVER_SCRIPT}" wait 120 >/dev/null 2>&1; then
+    echo "Error: server failed to start within 120 seconds." >&2
+    echo "Check logs: ${STATE_DIR}/server.log" >&2
+    exit 1
+  fi
+}
+
+# ── Streaming query ──────────────────────────────────────────────────
+stream_query() {
+  local query="$1"
+  append_message "user" "${query}"
+
+  local messages
+  messages="$(build_messages_json)"
+  local body
+  body="$(python3 -c "
+import json, sys
+messages = json.loads(sys.argv[1])
+print(json.dumps({'messages': messages, 'stream': True}))
+" "${messages}")"
+
+  local full_response=""
+  local line
+
+  # Stream via curl, parse SSE
+  while IFS= read -r line; do
+    # Remove 'data: ' prefix
+    line="${line#data: }"
+    # Skip empty lines and [DONE]
+    [[ -z "${line}" ]] && continue
+    [[ "${line}" == "[DONE]" ]] && break
+
+    # Extract content delta (reasoning_content shown dimmed, content shown normally)
+    local content
+    local is_reasoning=""
+    content="$(python3 -c "
+import json, sys
+try:
+    data = json.loads(sys.argv[1])
+    delta = data.get('choices', [{}])[0].get('delta', {})
+    if delta.get('content'):
+        print('C:' + delta['content'], end='')
+    elif delta.get('reasoning_content'):
+        print('R:' + delta['reasoning_content'], end='')
+except:
+    pass
+" "${line}" 2>/dev/null || true)"
+
+    if [[ -n "${content}" ]]; then
+      local type="${content%%:*}"
+      local text="${content#*:}"
+      if [[ "${type}" == "R" ]]; then
+        # Dim text for reasoning
+        printf '\033[2m%s\033[0m' "${text}"
+      else
+        printf '%s' "${text}"
+      fi
+      full_response+="${text}"
+    fi
+  done < <(curl -sf --no-buffer \
+    "${API_URL}/v1/chat/completions" \
+    -H "Content-Type: application/json" \
+    -H "Authorization: Bearer ${LLM_API_KEY}" \
+    -d "${body}" 2>/dev/null)
+
+  echo "" # newline after response
+  [[ -n "${full_response}" ]] && append_message "assistant" "${full_response}"
+}
+
+# ── Commands ─────────────────────────────────────────────────────────
+cmd_save() {
+  ensure_chat
+  local name="${1:-chat-$(date +%Y-%m-%d-%H%M%S)}"
+  local json_out="${CONVERSATIONS_DIR}/${name}.json"
+  local md_out="${CONVERSATIONS_DIR}/${name}.md"
+
+  cp "${CHAT_FILE}" "${json_out}"
+  chmod 600 "${json_out}"
+
+  # Convert to readable markdown
+  python3 -c "
+import json
+with open('${CHAT_FILE}') as f:
+    chat = json.load(f)
+md = ''
+for msg in chat:
+    role = msg['role']
+    if role == 'user':
+        md += '# You\n\n' + msg['content'] + '\n\n'
+    elif role == 'assistant':
+        md += '# Assistant\n\n' + msg['content'] + '\n\n'
+with open('${md_out}', 'w') as f:
+    f.write(md)
+" 2>/dev/null
+
+  chmod 600 "${md_out}"
+  echo "Saved to ${json_out} and ${md_out}"
+}
+
+cmd_copy_last() {
+  ensure_chat
+  python3 -c "
+import json
+with open('${CHAT_FILE}') as f:
+    chat = json.load(f)
+for msg in reversed(chat):
+    if msg['role'] == 'assistant':
+        print(msg['content'], end='')
+        break
+" | pbcopy
+  echo "(Last response copied to clipboard)"
+}
+
+# ── Interactive REPL ─────────────────────────────────────────────────
+interactive() {
+  ensure_chat
+  echo "LLM Assistant (type /help for commands, Ctrl-C to exit)"
+  echo "Model: $(cat "${STATE_DIR}/active_model" 2>/dev/null || echo "${DEFAULT_MODEL:-unknown}")"
+  echo "---"
+
+  while true; do
+    printf "\n\033[1;32mYou:\033[0m "
+    local input
+    IFS= read -r input || break
+
+    [[ -z "${input}" ]] && continue
+
+    case "${input}" in
+      /help)
+        echo "Commands:"
+        echo "  /save [name]  Save conversation"
+        echo "  /clear        Clear conversation history"
+        echo "  /copy         Copy last response to clipboard"
+        echo "  /history      Show conversation history"
+        echo "  /quit         Exit"
+        ;;
+      /save*)
+        local name="${input#/save}"
+        name="${name## }"
+        cmd_save "${name}"
+        ;;
+      /clear)
+        init_chat
+        echo "(Conversation cleared)"
+        ;;
+      /copy)
+        cmd_copy_last
+        ;;
+      /history)
+        python3 -c "
+import json
+with open('${CHAT_FILE}') as f:
+    chat = json.load(f)
+for msg in chat:
+    role = '  You' if msg['role'] == 'user' else '  Assistant'
+    preview = msg['content'][:80].replace(chr(10), ' ')
+    print(f'{role}: {preview}...' if len(msg['content']) > 80 else f'{role}: {preview}')
+"
+        ;;
+      /quit|/exit|/q)
+        break
+        ;;
+      /*)
+        echo "Unknown command. Type /help for available commands."
+        ;;
+      *)
+        printf "\n\033[1;34mAssistant:\033[0m "
+        stream_query "${input}"
+        ;;
+    esac
+  done
+}
+
+# ── Main ─────────────────────────────────────────────────────────────
+case "${1:-}" in
+  server)
+    shift
+    "${SERVER_SCRIPT}" "$@"
+    ;;
+  save)
+    cmd_save "${2:-}"
+    ;;
+  clear)
+    init_chat
+    echo "(Conversation cleared)"
+    ;;
+  copy)
+    cmd_copy_last
+    ;;
+  help|--help|-h)
+    echo "Usage: llm [query | command]"
+    echo ""
+    echo "  llm                  Start interactive conversation"
+    echo "  llm \"question\"       Ask a single question"
+    echo "  llm server <cmd>     Manage the server (start|stop|status|restart)"
+    echo "  llm save [name]      Save current conversation"
+    echo "  llm clear            Clear conversation history"
+    echo "  llm copy             Copy last response to clipboard"
+    echo "  llm help             Show this help"
+    ;;
+  "")
+    ensure_server
+    interactive
+    ;;
+  *)
+    # Single query mode — all args are the question
+    ensure_server
+    ensure_chat
+    printf "\033[1;34mAssistant:\033[0m "
+    stream_query "$*"
+    ;;
+esac

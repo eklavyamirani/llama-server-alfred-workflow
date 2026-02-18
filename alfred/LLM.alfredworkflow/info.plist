@@ -1,0 +1,495 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>bundleid</key>
+	<string>com.local.llm-workflow</string>
+	<key>category</key>
+	<string>Productivity</string>
+	<key>connections</key>
+	<dict>
+		<!-- Keyword "llm" connects to Text View -->
+		<key>keyword-input</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>text-view-chat</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitowards</key>
+				<string></string>
+			</dict>
+		</array>
+		<!-- Text View action outputs -->
+		<key>text-view-chat</key>
+		<array>
+			<!-- Enter: call external trigger to ask next question -->
+			<dict>
+				<key>destinationuid</key>
+				<string>trigger-continue</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitowards</key>
+				<string></string>
+			</dict>
+			<!-- Cmd+Enter: clear chat and restart -->
+			<dict>
+				<key>destinationuid</key>
+				<string>script-clear-chat</string>
+				<key>modifiers</key>
+				<integer>1048576</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitowards</key>
+				<string></string>
+			</dict>
+			<!-- Alt+Enter: copy last answer -->
+			<dict>
+				<key>destinationuid</key>
+				<string>script-copy-last</string>
+				<key>modifiers</key>
+				<integer>524288</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitowards</key>
+				<string></string>
+			</dict>
+			<!-- Ctrl+Enter: copy full chat -->
+			<dict>
+				<key>destinationuid</key>
+				<string>script-copy-all</string>
+				<key>modifiers</key>
+				<integer>262144</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitowards</key>
+				<string></string>
+			</dict>
+			<!-- Shift+Enter: interrupt generation -->
+			<dict>
+				<key>destinationuid</key>
+				<string>script-interrupt</string>
+				<key>modifiers</key>
+				<integer>131072</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitowards</key>
+				<string></string>
+			</dict>
+		</array>
+		<!-- Clear script connects to continue trigger -->
+		<key>script-clear-chat</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>trigger-continue</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitowards</key>
+				<string></string>
+			</dict>
+		</array>
+		<!-- External trigger connects to text view -->
+		<key>trigger-external-continue</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>text-view-chat</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitowards</key>
+				<string></string>
+			</dict>
+		</array>
+	</dict>
+	<key>createdby</key>
+	<string>LLM Workflow</string>
+	<key>description</key>
+	<string>Chat with local LLMs via llama-server</string>
+	<key>disabled</key>
+	<false/>
+	<key>name</key>
+	<string>LLM Chat</string>
+	<key>objects</key>
+	<array>
+		<!-- 1. Keyword Input -->
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>keyword</key>
+				<string>llm</string>
+				<key>subtext</key>
+				<string>Ask your local LLM</string>
+				<key>text</key>
+				<string>Ask a question...</string>
+				<key>withspace</key>
+				<true/>
+				<key>argumenttype</key>
+				<integer>1</integer>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.input.keyword</string>
+			<key>uid</key>
+			<string>keyword-input</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<!-- 2. Text View (main chat interface) -->
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>behaviour</key>
+				<integer>2</integer>
+				<key>fontmode</key>
+				<integer>0</integer>
+				<key>fontsizing</key>
+				<integer>0</integer>
+				<key>footertext</key>
+				<string>↩ Ask question · ⌘↩ New chat · ⌥↩ Copy last · ⌃↩ Copy all · ⇧↩ Interrupt</string>
+				<key>inputfile</key>
+				<string>llm-chat</string>
+				<key>inputtype</key>
+				<integer>1</integer>
+				<key>loadingtext</key>
+				<string>Querying local LLM…</string>
+				<key>outputmode</key>
+				<integer>1</integer>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.userinterface.text</string>
+			<key>uid</key>
+			<string>text-view-chat</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<!-- 3. Call External Trigger: continue_chat -->
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>triggerid</key>
+				<string>continue_chat</string>
+				<key>workflowbundleid</key>
+				<string>com.local.llm-workflow</string>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.output.callexternaltrigger</string>
+			<key>uid</key>
+			<string>trigger-continue</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<!-- 4. External Trigger: continue_chat -->
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>triggerid</key>
+				<string>continue_chat</string>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.trigger.external</string>
+			<key>uid</key>
+			<string>trigger-external-continue</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<!-- 5. Script: Clear Chat -->
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>script</key>
+				<string>chat_file="${alfred_workflow_data}/chat.json"
+echo "[]" > "${chat_file}"</string>
+				<key>scriptargtype</key>
+				<integer>1</integer>
+				<key>scriptfile</key>
+				<string></string>
+				<key>type</key>
+				<integer>0</integer>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.action.script</string>
+			<key>uid</key>
+			<string>script-clear-chat</string>
+			<key>version</key>
+			<integer>2</integer>
+		</dict>
+		<!-- 6. Script: Copy Last Answer -->
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>script</key>
+				<string>chat_file="${alfred_workflow_data}/chat.json"
+python3 -c "
+import json
+with open('${chat_file}') as f:
+    chat = json.load(f)
+for msg in reversed(chat):
+    if msg['role'] == 'assistant':
+        print(msg['content'], end='')
+        break
+" | pbcopy</string>
+				<key>scriptargtype</key>
+				<integer>1</integer>
+				<key>scriptfile</key>
+				<string></string>
+				<key>type</key>
+				<integer>0</integer>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.action.script</string>
+			<key>uid</key>
+			<string>script-copy-last</string>
+			<key>version</key>
+			<integer>2</integer>
+		</dict>
+		<!-- 7. Script: Copy All -->
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>script</key>
+				<string>chat_file="${alfred_workflow_data}/chat.json"
+python3 -c "
+import json
+with open('${chat_file}') as f:
+    chat = json.load(f)
+md = ''
+for msg in chat:
+    role = msg['role']
+    if role == 'user':
+        md += '# You\n\n' + msg['content'] + '\n\n'
+    elif role == 'assistant':
+        md += '# Assistant\n\n' + msg['content'] + '\n\n'
+print(md, end='')
+" | pbcopy</string>
+				<key>scriptargtype</key>
+				<integer>1</integer>
+				<key>scriptfile</key>
+				<string></string>
+				<key>type</key>
+				<integer>0</integer>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.action.script</string>
+			<key>uid</key>
+			<string>script-copy-all</string>
+			<key>version</key>
+			<integer>2</integer>
+		</dict>
+		<!-- 8. Script: Interrupt Generation -->
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>script</key>
+				<string>pid_file="${alfred_workflow_cache}/pid.txt"
+if [[ -f "${pid_file}" ]]; then
+  pid=$(cat "${pid_file}")
+  # Validate PID belongs to curl before killing
+  proc_name=$(ps -p "${pid}" -o comm= 2>/dev/null || true)
+  if [[ "${proc_name}" == *"curl"* ]]; then
+    kill "${pid}" 2>/dev/null || true
+  fi
+  rm -f "${pid_file}"
+fi
+stream_file="${alfred_workflow_cache}/stream.txt"
+rm -f "${stream_file}"</string>
+				<key>scriptargtype</key>
+				<integer>1</integer>
+				<key>scriptfile</key>
+				<string></string>
+				<key>type</key>
+				<integer>0</integer>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.action.script</string>
+			<key>uid</key>
+			<string>script-interrupt</string>
+			<key>version</key>
+			<integer>2</integer>
+		</dict>
+	</array>
+	<key>readme</key>
+	<string>LLM Chat — Local LLM Assistant
+
+Chat with local language models via llama-server.
+
+Setup:
+1. Ensure llama-server is running: ~/repositories/llm-workflow/llm server start
+2. Use the "llm" keyword to start a conversation
+
+Keyboard Shortcuts:
+↩  Ask a follow-up question
+⌘↩ Clear and start new chat
+⌥↩ Copy last answer to clipboard
+⌃↩ Copy full conversation to clipboard
+⇧↩ Interrupt generation</string>
+	<key>uidata</key>
+	<dict>
+		<key>keyword-input</key>
+		<dict>
+			<key>xpos</key>
+			<real>100</real>
+			<key>ypos</key>
+			<real>200</real>
+		</dict>
+		<key>text-view-chat</key>
+		<dict>
+			<key>xpos</key>
+			<real>350</real>
+			<key>ypos</key>
+			<real>200</real>
+		</dict>
+		<key>trigger-continue</key>
+		<dict>
+			<key>xpos</key>
+			<real>600</real>
+			<key>ypos</key>
+			<real>100</real>
+		</dict>
+		<key>trigger-external-continue</key>
+		<dict>
+			<key>xpos</key>
+			<real>100</real>
+			<key>ypos</key>
+			<real>400</real>
+		</dict>
+		<key>script-clear-chat</key>
+		<dict>
+			<key>xpos</key>
+			<real>600</real>
+			<key>ypos</key>
+			<real>200</real>
+		</dict>
+		<key>script-copy-last</key>
+		<dict>
+			<key>xpos</key>
+			<real>600</real>
+			<key>ypos</key>
+			<real>300</real>
+		</dict>
+		<key>script-copy-all</key>
+		<dict>
+			<key>xpos</key>
+			<real>600</real>
+			<key>ypos</key>
+			<real>400</real>
+		</dict>
+		<key>script-interrupt</key>
+		<dict>
+			<key>xpos</key>
+			<real>600</real>
+			<key>ypos</key>
+			<real>500</real>
+		</dict>
+	</dict>
+	<key>userconfigurationconfig</key>
+	<array>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<string>~/repositories/llm-workflow</string>
+				<key>placeholder</key>
+				<string>Path to llm-workflow directory</string>
+				<key>required</key>
+				<true/>
+			</dict>
+			<key>description</key>
+			<string>Path to the llm-workflow project directory</string>
+			<key>label</key>
+			<string>LLM Workflow Directory</string>
+			<key>type</key>
+			<string>textfield</string>
+			<key>variable</key>
+			<string>llm_workflow_dir</string>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<string>127.0.0.1</string>
+				<key>placeholder</key>
+				<string>Server host</string>
+				<key>required</key>
+				<true/>
+			</dict>
+			<key>description</key>
+			<string>llama-server host address</string>
+			<key>label</key>
+			<string>Server Host</string>
+			<key>type</key>
+			<string>textfield</string>
+			<key>variable</key>
+			<string>llm_server_host</string>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<string>8787</string>
+				<key>placeholder</key>
+				<string>Server port</string>
+				<key>required</key>
+				<true/>
+			</dict>
+			<key>description</key>
+			<string>llama-server port</string>
+			<key>label</key>
+			<string>Server Port</string>
+			<key>type</key>
+			<string>textfield</string>
+			<key>variable</key>
+			<string>llm_server_port</string>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<string>20</string>
+				<key>placeholder</key>
+				<string>Number of messages</string>
+				<key>required</key>
+				<false/>
+			</dict>
+			<key>description</key>
+			<string>Maximum number of conversation messages to include as context</string>
+			<key>label</key>
+			<string>Max Context Messages</string>
+			<key>type</key>
+			<string>textfield</string>
+			<key>variable</key>
+			<string>max_context</string>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<string>60</string>
+				<key>placeholder</key>
+				<string>Seconds</string>
+				<key>required</key>
+				<false/>
+			</dict>
+			<key>description</key>
+			<string>Timeout in seconds for stalled connections</string>
+			<key>label</key>
+			<string>Connection Timeout</string>
+			<key>type</key>
+			<string>textfield</string>
+			<key>variable</key>
+			<string>timeout_seconds</string>
+		</dict>
+	</array>
+	<key>version</key>
+	<string>1.0.0</string>
+	<key>webaddress</key>
+	<string></string>
+</dict>
+</plist>

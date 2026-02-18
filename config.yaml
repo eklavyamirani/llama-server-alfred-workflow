@@ -1,0 +1,32 @@
+# LLM Workflow Configuration
+
+llama_server_path: /Users/eklavyamirani/repositories/llama.cpp/build/bin/llama-server
+
+models:
+  qwen3-coder:
+    hf_repo: "Qwen/Qwen3-Coder-Next-GGUF"
+  qwen3-30b:
+    hf_repo: "unsloth/Qwen3-30B-A3B-GGUF"
+  gpt-oss-120b:
+    hf_repo: "ggml-org/gpt-oss-120b-GGUF"
+  gpt-oss-20b:
+    hf_repo: "ggml-org/gpt-oss-20b-GGUF"
+
+default_model: qwen3-30b
+
+server:
+  host: "127.0.0.1"
+  port: 8787
+  ctx_size: 0
+  extra_args:
+    - "--jinja"
+    - "-ub"
+    - "2048"
+    - "-b"
+    - "2048"
+    - "--no-webui"
+    - "--no-slots"
+
+system_prompt_file: system-prompt.md
+conversations_dir: conversations
+state_dir: ~/.local/state/llm-workflow
