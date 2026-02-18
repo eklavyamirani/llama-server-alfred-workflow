@@ -242,3 +242,11 @@ See [docs/PLAN.md](docs/PLAN.md) for the full design document.
     ├── info.plist        # Alfred workflow definition
     └── llm-chat          # JXA chat script
 ```
+
+## Acknowledgments
+
+The Alfred workflow's JXA script (`llm-chat`) is adapted from [alfredapp/openai-workflow](https://github.com/alfredapp/openai-workflow) by Running with Crayons Ltd, used under the [BSD 3-Clause License](NOTICE).
+
+## License
+
+This project is licensed under the [MIT License](LICENSE). See [NOTICE](NOTICE) for third-party attributions.
